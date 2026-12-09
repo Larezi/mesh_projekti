@@ -1,4 +1,5 @@
 import sqlite3
+import json
 import paho.mqtt.client as mqtt
 from config import DB_NAME, MQTT_BROKER, MQTT_PORT, MQTT_TOPIC
 
@@ -9,17 +10,37 @@ def init_db():
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS sensor_data (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-            data TEXT NOT NULL
+            received_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            sensor_ts INTEGER,
+            sensor_id TEXT,
+            temperature REAL,
+            humidity REAL,
+            raw_data TEXT NOT NULL
         )
     """)
     conn.commit()
     conn.close()
 
-def insert_data(data):
+def insert_data(raw_data: str):
+    sensor_ts = None
+    sensor_id = None
+    temperature = None
+    humidity = None
+
+    try:
+        parsed_data = json.loads(raw_data)
+        if isinstance(parsed_data, dict):
+            sensor_ts = parsed_data.get("timestamp")
+            sensor_id = parsed_data.get("sensor_id")
+            temperature = parsed_data.get("temperature")
+            humidity = parsed_data.get("humidity")
+    except json.JSONDecodeError:
+        pass
+
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
-    cursor.execute("INSERT INTO sensor_data (data) VALUES (?)", (data,))
+    cursor.execute("""INSERT INTO sensor_data (sensor_ts, sensor_id, temperature, humidity, raw_data) 
+                   VALUES (?, ?, ?, ?, ?)""", (sensor_ts, sensor_id, temperature, humidity, raw_data))
     conn.commit()
     conn.close()
 
@@ -53,9 +74,12 @@ def main():
         client.loop_forever()
     except KeyboardInterrupt:
         print("\nPysäytetään ohjelma")
-        client.disconnect()
     except Exception as e:
-        print(f"Yhteyden muodostaminen epäonnistui: {e}")
+        print(f"Virhe ohjelman suorituksessa: {e}")
+    finally:
+        client.disconnect()
+        client.loop_stop()
+        print("Yhteys suljettu.")
 
 if __name__ == "__main__":
     main()
