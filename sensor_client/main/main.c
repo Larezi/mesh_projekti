@@ -45,6 +45,8 @@
 #define COMP_DATA_1_OCTET(msg, offset)      (msg[offset])
 #define COMP_DATA_2_OCTET(msg, offset)      (msg[offset + 1] << 8 | msg[offset])
 
+#define MAX_NODES           5
+
 static uint16_t node_ids[MAX_NODES];
 static uint8_t node_count = 0;
 
