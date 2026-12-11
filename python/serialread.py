@@ -1,7 +1,6 @@
 import serial
 import json
 import time
-import re
 import paho.mqtt.client as mqtt
 from config import SERIAL_PORT, BAUD_RATE, MQTT_BROKER, MQTT_PORT, MQTT_TOPIC
 
@@ -12,38 +11,10 @@ def parse_line(raw: str) -> dict | None:
 
     now_ms = int(time.time() * 1000)
 
-    if line.startswith("{"):
+    if line.startswith("{") and line.endswith("}"):
         data = json.loads(line)
         data.setdefault("timestamp", now_ms)
         return data
-
-    kv = dict(re.findall(r"([a-zA-Z0-9_]+)\s*[:=]\s*(-?\d+(?:\.\d+)?|[a-zA-Z0-9_.-]+)",line))
-    if kv:
-        out: dict = {"timestamp": now_ms}
-        if "id" in kv or "sensor_id" in kv or "sensor" in kv:
-            out["sensor_id"] = kv.get("id") or kv.get("sensor_id") or kv.get("sensor")
-        for key in ("temp", "temperature", "t"):
-            if key in kv:
-                out["temperature"] = float(kv[key])
-                break
-        for key in ("hum", "humidity", "h"):
-            if key in kv:
-                out["humidity"] = float(kv[key])
-                break
-        if len(out) > 1:
-            return out
-
-    parts = [p.strip() for p in re.split(r"[,;\s]+", line) if p.strip()]
-    if len(parts) >= 3:
-        try: 
-            return {
-                "timestamp": now_ms,
-                "sensor_id": parts[0],
-                "temperature": float(parts[1]),
-                "humidity": float(parts[2]),
-            }
-        except ValueError:
-            return None
 
     return None
 
