@@ -45,6 +45,11 @@
 #define COMP_DATA_1_OCTET(msg, offset)      (msg[offset])
 #define COMP_DATA_2_OCTET(msg, offset)      (msg[offset + 1] << 8 | msg[offset])
 
+static uint16_t node_ids[MAX_NODES];
+static uint8_t node_count = 0;
+
+
+
 static uint8_t  dev_uuid[ESP_BLE_MESH_OCTET16_LEN];
 static uint16_t server_address = ESP_BLE_MESH_ADDR_UNASSIGNED;
 static uint16_t sensor_prop_id;
@@ -110,6 +115,30 @@ static void example_ble_mesh_set_msg_common(esp_ble_mesh_client_common_param_t *
 #endif
 }
 
+static void print_sensor_json(uint16_t id, float temp, float humid)
+{
+    printf("{\"id\":%u,\"temp\":%.2f,\"humid\":%.2f}\n",
+           (unsigned int)id,
+           temp,
+           humid);
+}
+
+static void add_node(uint16_t addr)
+{
+    for (int i = 0; i < node_count; i++) {
+        if (node_ids[i] == addr) {
+            return;
+        }
+    }
+
+    if (node_count < MAX_NODES) {
+        node_ids[node_count] = addr;
+        node_count++;
+
+        ESP_LOGI(TAG, "Node added: 0x%04x", addr);
+    }
+}
+
 static esp_err_t prov_complete(uint16_t node_index, const esp_ble_mesh_octet16_t uuid,
                                uint16_t primary_addr, uint8_t element_num, uint16_t net_idx)
 {
@@ -124,7 +153,7 @@ static esp_err_t prov_complete(uint16_t node_index, const esp_ble_mesh_octet16_t
     ESP_LOG_BUFFER_HEX("uuid", uuid, ESP_BLE_MESH_OCTET16_LEN);
 
     server_address = primary_addr;
-
+    add_node(server_address);
     sprintf(name, "%s%02x", "NODE-", node_index);
     err = esp_ble_mesh_provisioner_set_node_name(node_index, name);
     if (err != ESP_OK) {
@@ -551,32 +580,76 @@ static void example_ble_mesh_sensor_client_cb(esp_ble_mesh_sensor_client_cb_even
                     param->status_cb.setting_status.sensor_setting_raw->len);
             }
             break;
-        case ESP_BLE_MESH_MODEL_OP_SENSOR_GET:
-            ESP_LOGI(TAG, "Sensor Status, opcode 0x%04" PRIx32, param->params->ctx.recv_op);
-            if (param->status_cb.sensor_status.marshalled_sensor_data->len) {
-                ESP_LOG_BUFFER_HEX("Sensor Data", param->status_cb.sensor_status.marshalled_sensor_data->data,
-                    param->status_cb.sensor_status.marshalled_sensor_data->len);
-                uint8_t *data = param->status_cb.sensor_status.marshalled_sensor_data->data;
-                uint16_t length = 0;
-                for (; length < param->status_cb.sensor_status.marshalled_sensor_data->len; ) {
-                    uint8_t fmt = ESP_BLE_MESH_GET_SENSOR_DATA_FORMAT(data);
-                    uint8_t data_len = ESP_BLE_MESH_GET_SENSOR_DATA_LENGTH(data, fmt);
-                    uint16_t prop_id = ESP_BLE_MESH_GET_SENSOR_DATA_PROPERTY_ID(data, fmt);
-                    uint8_t mpid_len = (fmt == ESP_BLE_MESH_SENSOR_DATA_FORMAT_A ?
-                                        ESP_BLE_MESH_SENSOR_DATA_FORMAT_A_MPID_LEN : ESP_BLE_MESH_SENSOR_DATA_FORMAT_B_MPID_LEN);
-                    ESP_LOGI(TAG, "Format %s, length 0x%02x, Sensor Property ID 0x%04x",
-                        fmt == ESP_BLE_MESH_SENSOR_DATA_FORMAT_A ? "A" : "B", data_len, prop_id);
-                    if (data_len != ESP_BLE_MESH_SENSOR_DATA_ZERO_LEN) {
-                        ESP_LOG_BUFFER_HEX("Sensor Data", data + mpid_len, data_len + 1);
-                        length += mpid_len + data_len + 1;
-                        data += mpid_len + data_len + 1;
-                    } else {
-                        length += mpid_len;
-                        data += mpid_len;
-                    }
-                }
-            }
+case ESP_BLE_MESH_MODEL_OP_SENSOR_GET:
+{
+    float temp = 0.0f;
+    float humid = 0.0f;
+
+    bool temp_received = false;
+    bool humid_received = false;
+
+    uint16_t id = param->params->ctx.addr;
+
+    uint8_t *data =
+        param->status_cb.sensor_status.marshalled_sensor_data->data;
+
+    uint16_t total_len =
+        param->status_cb.sensor_status.marshalled_sensor_data->len;
+
+    uint16_t length = 0;
+
+    while (length < total_len)
+    {
+        uint8_t fmt = ESP_BLE_MESH_GET_SENSOR_DATA_FORMAT(data);
+
+        uint8_t mpid_len =
+            (fmt == ESP_BLE_MESH_SENSOR_DATA_FORMAT_A) ?
+            ESP_BLE_MESH_SENSOR_DATA_FORMAT_A_MPID_LEN :
+            ESP_BLE_MESH_SENSOR_DATA_FORMAT_B_MPID_LEN;
+
+        if (total_len - length < mpid_len)
             break;
+
+        uint8_t data_len =
+            ESP_BLE_MESH_GET_SENSOR_DATA_LENGTH(data, fmt);
+
+        uint16_t prop_id =
+            ESP_BLE_MESH_GET_SENSOR_DATA_PROPERTY_ID(data, fmt);
+
+        uint16_t raw_len =
+            (data_len == ESP_BLE_MESH_SENSOR_DATA_ZERO_LEN) ?
+            0 : data_len + 1;
+
+        if (total_len - length < mpid_len + raw_len)
+            break;
+
+        uint8_t *raw = data + mpid_len;
+
+        if (prop_id == 0x0056 && raw_len == 1)
+        {
+            temp = (int8_t)raw[0] / 2.0f;
+            temp_received = true;
+        }
+        else if (prop_id == 0x005B && raw_len == 2)
+        {
+            uint16_t raw_humid =
+                raw[0] | ((uint16_t)raw[1] << 8);
+
+            humid = raw_humid / 100.0f;
+            humid_received = true;
+        }
+
+        length += mpid_len + raw_len;
+        data += mpid_len + raw_len;
+    }
+
+    if (temp_received && humid_received)
+    {
+        print_sensor_json(id, temp, humid);
+    }
+
+    break;
+}
         case ESP_BLE_MESH_MODEL_OP_SENSOR_COLUMN_GET:
             ESP_LOGI(TAG, "Sensor Column Status, opcode 0x%04" PRIx32 ", Sensor Property ID 0x%04x",
                 param->params->ctx.recv_op, param->status_cb.column_status.property_id);
@@ -697,6 +770,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Bluetooth mesh init failed (err %d)", err);
     }
     while(1){
+   
     esp_ble_mesh_client_common_param_t common = {0};
     esp_ble_mesh_sensor_client_get_state_t get = {0};
 
@@ -705,18 +779,23 @@ void app_main(void)
 
     common.ctx.net_idx = prov_key.net_idx;
     common.ctx.app_idx = prov_key.app_idx;
-    common.ctx.addr = server_address;  // Serverin unicast-osoite
     common.ctx.send_ttl = 7;
 
     get.sensor_get.op_en = false;
 
-    esp_err_t err = esp_ble_mesh_sensor_client_get_state(
-        &common, &get);
+    for (int i = 0; i < node_count; i++)
+    {
+    common.ctx.addr = node_ids[i];
+
+    err = esp_ble_mesh_sensor_client_get_state(&common, &get);
 
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "Sensor Get failed");
     }
-    vTaskDelay(pdMS_TO_TICKS(5000));
+
+    vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    vTaskDelay(pdMS_TO_TICKS(4000));
     }
 }
