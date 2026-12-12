@@ -1,9 +1,12 @@
 # Python virtual environment
 /.venv
-/__pycache__
+*/__pycache__
 
 # Container files
 config.py
+config.py *
+.config.py.swp
 
 # Database files
 *.db
+*.sql

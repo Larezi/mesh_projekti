@@ -31,9 +31,9 @@ def insert_data(raw_data: str):
         parsed_data = json.loads(raw_data)
         if isinstance(parsed_data, dict):
             sensor_ts = parsed_data.get("timestamp")
-            sensor_id = parsed_data.get("sensor_id")
-            temperature = parsed_data.get("temperature")
-            humidity = parsed_data.get("humidity")
+            sensor_id = parsed_data.get("id")
+            temperature = parsed_data.get("temp")
+            humidity = parsed_data.get("humid")
     except json.JSONDecodeError:
         pass
 

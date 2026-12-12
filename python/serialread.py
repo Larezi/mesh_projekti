@@ -1,19 +1,30 @@
 import serial
 import json
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import paho.mqtt.client as mqtt
 from config import SERIAL_PORT, BAUD_RATE, MQTT_BROKER, MQTT_PORT, MQTT_TOPIC
+
+TZ = ZoneInfo("Europe/Helsinki")
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 def parse_line(raw: str) -> dict | None:
     line = raw.strip()
     if not line:
         return None
 
-    now_ms = int(time.time() * 1000)
-
     if line.startswith("{") and line.endswith("}"):
-        data = json.loads(line)
-        data.setdefault("timestamp", now_ms)
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError as e:
+            print(f"Virheellinen JSON: {e} | rivi: {line}")
+            return None
+
+        if not isinstance(data, dict):
+            return None
+
+        data["timestamp"] = datetime.now(TZ).strftime(TIME_FORMAT)
         return data
 
     return None
